@@ -1,0 +1,10 @@
+[openvpn_servers]
+YOUR_SERVER_IP_OR_DOMAIN
+
+[openvpn_servers:vars]
+# SSH user on the server. This user's home holds the CA workspace (~/openvpn-ca),
+# equivalent to SUDO_USER in run/*.sh. Becomes root via sudo for system tasks.
+ansible_user=ubuntu
+# openvpn_deploy_user defaults to ansible_user; override here if the CA should live
+# under a different user's home.
+# openvpn_deploy_user=ubuntu

@@ -1,0 +1,51 @@
+---
+# Production values for the openvpn_servers group.
+# These mirror run/config.env 1:1 and override roles/openvpn/defaults/main.yml.
+
+# --- Apt ---
+apt_mirror: "https://archive.ubuntu.com/ubuntu"
+apt_codename: ""
+
+# --- Server endpoint (what clients connect to) ---
+openvpn_server_ip: "YOUR_SERVER_IP_OR_DOMAIN"
+openvpn_server_remote: "{{ openvpn_server_ip }}"
+openvpn_port: "1194"
+openvpn_proto: "udp"
+
+# --- VPN network (must NOT overlap cloud private subnets!) ---
+vpn_subnet: "10.8.0.0"
+vpn_netmask: "255.255.255.0"
+vpn_cidr: "10.8.0.0/24"
+
+# --- Cloud private networks VPN clients should reach ---
+cloud_networks:
+  - "10.20.10.0/24"
+  - "10.20.20.0/24"
+  - "10.30.0.0/16"
+cloud_ifaces:
+  - ens3
+  - ens7
+
+# 1 = split tunnel (cloud only, no full internet via VPN)
+openvpn_split_tunnel: true
+
+# --- Internet-facing NIC (empty = auto-detect from default route) ---
+wan_iface: ""
+
+# --- Crypto / DNS ---
+openvpn_cipher: "AES-256-GCM"
+openvpn_dns: "1.1.1.1"
+
+# --- PKI ---
+ca_cn: "OpenVPN-CA"
+server_cert_name: "server"
+first_client_name: "client1"
+openvpn_clients:
+  - "{{ first_client_name }}"
+
+# --- Paths ---
+openvpn_server_dir: "/etc/openvpn/server"
+openvpn_log_dir: "/var/log/openvpn"
+
+# Legacy VPN subnet from a bad deploy (used by uninstall to clean NAT rules)
+legacy_vpn_cidr: "10.20.20.0/24"

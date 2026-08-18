@@ -1,0 +1,117 @@
+---
+# Port of run/02-build-pki.sh
+# Create CA workspace, build PKI, first client cert, DH, ta.key.
+# Resumable: every step is skipped if already done. Runs as the deploy user (NOT root),
+# so ~/openvpn-ca is owned by the deploy user — matching run_as_ca_owner in setup.sh.
+
+- name: Check for easyrsa in the CA workspace
+  ansible.builtin.stat:
+    path: "{{ openvpn_ca_dir }}/easyrsa"
+  register: openvpn_easyrsa_stat
+
+- name: Create CA workspace directory
+  ansible.builtin.file:
+    path: "{{ openvpn_ca_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Populate CA workspace from /usr/share/easy-rsa
+  ansible.builtin.shell:
+    cmd: "cp -r /usr/share/easy-rsa/* {{ openvpn_ca_dir }}/"
+  when: not openvpn_easyrsa_stat.stat.exists
+  changed_when: true
+
+- name: Stat PKI directory and key files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ openvpn_ca_dir }}/pki"
+    - "{{ openvpn_ca_dir }}/pki/private"
+    - "{{ openvpn_ca_dir }}/pki/ca.crt"
+    - "{{ openvpn_ca_dir }}/pki/issued/{{ server_cert_name }}.crt"
+    - "{{ openvpn_ca_dir }}/pki/issued/{{ first_client_name }}.crt"
+    - "{{ openvpn_ca_dir }}/pki/dh.pem"
+    - "{{ openvpn_ca_dir }}/ta.key"
+  register: openvpn_pki_stat
+
+- name: Map PKI stat results
+  ansible.builtin.set_fact:
+    openvpn_pki_dir_exists: "{{ openvpn_pki_stat.results[0].stat.exists }}"
+    openvpn_pki_private_exists: "{{ openvpn_pki_stat.results[1].stat.exists }}"
+    openvpn_ca_crt_exists: "{{ openvpn_pki_stat.results[2].stat.exists }}"
+    openvpn_server_crt_exists: "{{ openvpn_pki_stat.results[3].stat.exists }}"
+    openvpn_client_crt_exists: "{{ openvpn_pki_stat.results[4].stat.exists }}"
+    openvpn_dh_exists: "{{ openvpn_pki_stat.results[5].stat.exists }}"
+    openvpn_ta_exists: "{{ openvpn_pki_stat.results[6].stat.exists }}"
+
+- name: Fail on corrupted PKI (missing private/ but CA exists)
+  ansible.builtin.fail:
+    msg: >-
+      PKI is corrupted (missing private/ but CA exists).
+      Inspect {{ openvpn_ca_dir }}/pki or remove it manually.
+  when:
+    - openvpn_pki_dir_exists
+    - not openvpn_pki_private_exists
+    - openvpn_ca_crt_exists
+
+- name: Remove incomplete PKI (missing private/, no CA) so it can be re-initialized
+  ansible.builtin.file:
+    path: "{{ openvpn_ca_dir }}/pki"
+    state: absent
+  when:
+    - openvpn_pki_dir_exists
+    - not openvpn_pki_private_exists
+    - not openvpn_ca_crt_exists
+
+- name: Initialize PKI
+  ansible.builtin.command:
+    cmd: ./easyrsa init-pki
+    chdir: "{{ openvpn_ca_dir }}"
+  environment:
+    EASYRSA_BATCH: "1"
+  when: not openvpn_pki_dir_exists or (openvpn_pki_dir_exists and not openvpn_pki_private_exists and not openvpn_ca_crt_exists)
+  changed_when: true
+
+- name: Build Certificate Authority (EASYRSA_REQ_CN only for the CA)
+  ansible.builtin.command:
+    cmd: ./easyrsa build-ca nopass
+    chdir: "{{ openvpn_ca_dir }}"
+  environment:
+    EASYRSA_BATCH: "1"
+    EASYRSA_REQ_CN: "{{ ca_cn }}"
+  when: not openvpn_ca_crt_exists
+  changed_when: true
+
+- name: Build server certificate (build-server-full)
+  ansible.builtin.command:
+    cmd: "./easyrsa build-server-full {{ server_cert_name }} nopass"
+    chdir: "{{ openvpn_ca_dir }}"
+  environment:
+    EASYRSA_BATCH: "1"
+  when: not openvpn_server_crt_exists
+  changed_when: true
+
+- name: Build first client certificate (build-client-full)
+  ansible.builtin.command:
+    cmd: "./easyrsa build-client-full {{ first_client_name }} nopass"
+    chdir: "{{ openvpn_ca_dir }}"
+  environment:
+    EASYRSA_BATCH: "1"
+  when: not openvpn_client_crt_exists
+  changed_when: true
+
+- name: Generate Diffie-Hellman parameters (may take a minute)
+  ansible.builtin.command:
+    cmd: ./easyrsa gen-dh
+    chdir: "{{ openvpn_ca_dir }}"
+  environment:
+    EASYRSA_BATCH: "1"
+  when: not openvpn_dh_exists
+  changed_when: true
+
+- name: Generate TLS authentication key (ta.key)
+  ansible.builtin.command:
+    cmd: openvpn --genkey secret ta.key
+    chdir: "{{ openvpn_ca_dir }}"
+  when: not openvpn_ta_exists
+  changed_when: true

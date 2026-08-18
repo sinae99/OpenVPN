@@ -1,0 +1,10 @@
+{% if openvpn_deb822 %}
+# Ubuntu sources are in /etc/apt/sources.list.d/ubuntu.sources
+# Configured by open-vpn ansible (port of run/00-configure-apt-iran.sh)
+{% else %}
+# Configured by open-vpn ansible (port of run/00-configure-apt-iran.sh)
+deb {{ apt_mirror }} {{ openvpn_codename }} main restricted universe multiverse
+deb {{ apt_mirror }} {{ openvpn_codename }}-updates main restricted universe multiverse
+deb {{ apt_mirror }} {{ openvpn_codename }}-security main restricted universe multiverse
+deb {{ apt_mirror }} {{ openvpn_codename }}-backports main restricted universe multiverse
+{% endif %}

@@ -1,0 +1,67 @@
+---
+# Port of run/04-fix-cloud-routing.sh
+# Cloud-network NAT + FORWARD rules. The server.conf pieces (correct VPN subnet,
+# cloud push routes, split/full tunnel) are produced by server.conf.j2 in server.yml.
+
+- name: Ensure server.conf exists before cloud routing
+  ansible.builtin.stat:
+    path: "{{ openvpn_server_dir }}/server.conf"
+  register: openvpn_conf_check
+
+- name: Fail if server.conf is missing
+  ansible.builtin.fail:
+    msg: "Missing {{ openvpn_server_dir }}/server.conf — run the server tasks first."
+  when: not openvpn_conf_check.stat.exists
+
+# --- NAT: remove legacy overlapping subnet rule, ensure current VPN CIDR ---
+- name: Remove legacy overlapping NAT rule (if present)
+  ansible.builtin.iptables:
+    table: nat
+    chain: POSTROUTING
+    source: "{{ legacy_vpn_cidr }}"
+    out_interface: "{{ openvpn_wan_iface_effective }}"
+    jump: MASQUERADE
+    state: absent
+
+- name: Ensure NAT MASQUERADE rule for the VPN subnet
+  ansible.builtin.iptables:
+    table: nat
+    chain: POSTROUTING
+    source: "{{ vpn_cidr }}"
+    out_interface: "{{ openvpn_wan_iface_effective }}"
+    jump: MASQUERADE
+    state: present
+
+# --- FORWARD: tun0 <-> cloud NICs (only for interfaces that exist) ---
+- name: Allow FORWARD tun0 -> cloud interface
+  ansible.builtin.iptables:
+    chain: FORWARD
+    in_interface: tun0
+    out_interface: "{{ item }}"
+    jump: ACCEPT
+    state: present
+  loop: "{{ cloud_ifaces }}"
+  when: item in ansible_facts.interfaces
+
+- name: Allow FORWARD cloud interface -> tun0 (established/related)
+  ansible.builtin.iptables:
+    chain: FORWARD
+    in_interface: "{{ item }}"
+    out_interface: tun0
+    ctstate:
+      - RELATED
+      - ESTABLISHED
+    jump: ACCEPT
+    state: present
+  loop: "{{ cloud_ifaces }}"
+  when: item in ansible_facts.interfaces
+
+- name: Persist iptables rules
+  ansible.builtin.command: netfilter-persistent save
+  changed_when: false
+  when: openvpn_netfilter_persistent | default(true)
+
+- name: Restart OpenVPN to apply cloud routing
+  ansible.builtin.service:
+    name: "openvpn-server@{{ openvpn_server_name }}"
+    state: restarted

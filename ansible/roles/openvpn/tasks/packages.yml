@@ -1,0 +1,12 @@
+---
+# Port of run/01-install-packages.sh
+# Install openvpn + easy-rsa only — NO apt upgrade.
+
+- name: Install openvpn and easy-rsa (only these packages — no apt upgrade)
+  ansible.builtin.apt:
+    name:
+      - openvpn
+      - easy-rsa
+    state: present
+    update_cache: true
+    install_recommends: false

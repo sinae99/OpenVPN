@@ -1,0 +1,100 @@
+---
+# Port of run/03-configure-server.sh
+# Install runtime keys, deploy server.conf, IP forwarding, NAT, firewall, enable service.
+
+- name: Ensure PKI exists before configuring the server
+  ansible.builtin.stat:
+    path: "{{ openvpn_ca_dir }}/pki"
+  register: openvpn_pki_check
+
+- name: Fail if PKI is missing
+  ansible.builtin.fail:
+    msg: "PKI not found at {{ openvpn_ca_dir }}/pki. Run the pki tasks first."
+  when: not openvpn_pki_check.stat.exists
+
+- name: Create OpenVPN server and log directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ openvpn_server_dir }}"
+    - "{{ openvpn_log_dir }}"
+
+- name: Install runtime keys into the server directory
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ openvpn_server_dir }}/{{ item.dest }}"
+    remote_src: true
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: "{{ openvpn_ca_dir }}/pki/ca.crt", dest: "ca.crt", mode: "0644" }
+    - { src: "{{ openvpn_ca_dir }}/pki/issued/{{ server_cert_name }}.crt", dest: "server.crt", mode: "0644" }
+    - { src: "{{ openvpn_ca_dir }}/pki/private/{{ server_cert_name }}.key", dest: "server.key", mode: "0600" }
+    - { src: "{{ openvpn_ca_dir }}/pki/dh.pem", dest: "dh.pem", mode: "0644" }
+    - { src: "{{ openvpn_ca_dir }}/ta.key", dest: "ta.key", mode: "0600" }
+  loop_control:
+    label: "{{ item.dest }}"
+  notify: Restart OpenVPN server
+
+- name: Deploy server.conf from template
+  ansible.builtin.template:
+    src: server.conf.j2
+    dest: "{{ openvpn_server_dir }}/server.conf"
+    mode: "0644"
+  notify: Restart OpenVPN server
+
+- name: Enable IP forwarding
+  ansible.builtin.sysctl:
+    name: net.ipv4.ip_forward
+    value: "1"
+    state: present
+    sysctl_file: /etc/sysctl.d/99-openvpn.conf
+    reload: true
+
+- name: Remove legacy overlapping NAT rule (if present)
+  ansible.builtin.iptables:
+    table: nat
+    chain: POSTROUTING
+    source: "{{ legacy_vpn_cidr }}"
+    out_interface: "{{ openvpn_wan_iface_effective }}"
+    jump: MASQUERADE
+    state: absent
+
+- name: Ensure NAT MASQUERADE rule for the VPN subnet
+  ansible.builtin.iptables:
+    table: nat
+    chain: POSTROUTING
+    source: "{{ vpn_cidr }}"
+    out_interface: "{{ openvpn_wan_iface_effective }}"
+    jump: MASQUERADE
+    state: present
+
+- name: Check for ufw
+  ansible.builtin.command: which ufw
+  register: openvpn_ufw_check
+  changed_when: false
+  failed_when: false
+
+- name: Allow OpenVPN port through ufw (if active)
+  ansible.builtin.command:
+    cmd: "ufw allow {{ openvpn_port }}/{{ openvpn_proto }}"
+  register: openvpn_ufw_allow
+  when: openvpn_ufw_check.rc == 0
+  changed_when: "'Rule added' in openvpn_ufw_allow.stdout or 'Rules updated' in openvpn_ufw_allow.stdout"
+  failed_when: false
+
+- name: Install iptables-persistent
+  ansible.builtin.apt:
+    name: iptables-persistent
+    state: present
+
+- name: Persist iptables rules
+  ansible.builtin.command: netfilter-persistent save
+  changed_when: false
+
+- name: Enable and start openvpn-server@server
+  ansible.builtin.service:
+    name: "openvpn-server@{{ openvpn_server_name }}"
+    state: started
+    enabled: true

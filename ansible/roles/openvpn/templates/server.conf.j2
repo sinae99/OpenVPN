@@ -1,0 +1,46 @@
+{# Port of run/server.conf + the server.conf edits from run/04-fix-cloud-routing.sh #}
+# OpenVPN server configuration — managed by Ansible
+# Port of run/server.conf + run/04-fix-cloud-routing.sh
+
+port {{ openvpn_port }}
+proto {{ openvpn_proto }}
+dev tun
+
+server {{ vpn_subnet }} {{ vpn_netmask }}
+topology subnet
+
+ca   ca.crt
+cert server.crt
+key  server.key
+dh   dh.pem
+tls-auth ta.key 0
+
+cipher {{ openvpn_cipher }}
+data-ciphers AES-256-GCM:AES-128-GCM
+
+{% if not openvpn_split_tunnel %}
+push "redirect-gateway def1 bypass-dhcp"
+{% endif %}
+push "dhcp-option DNS {{ openvpn_dns }}"
+
+keepalive 10 120
+persist-key
+persist-tun
+explicit-exit-notify 1
+
+user nobody
+group nogroup
+
+status {{ openvpn_log_dir }}/status.log
+log-append {{ openvpn_log_dir }}/openvpn.log
+verb 3
+
+# Cloud routes pushed to clients (from 04-fix-cloud-routing.sh)
+{% for cidr in cloud_networks %}
+push "route {{ cidr.split('/')[0] }} {{ {'8': '255.0.0.0', '16': '255.255.0.0', '24': '255.255.255.0'}[cidr.split('/')[1]] }}"
+{% endfor %}
+{% if openvpn_crl_verify %}
+crl-verify crl.pem
+{% else %}
+# crl-verify crl.pem  (enabled by tasks/revoke.yml)
+{% endif %}

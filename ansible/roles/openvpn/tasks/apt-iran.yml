@@ -1,0 +1,112 @@
+---
+# Port of run/00-configure-apt-iran.sh
+# Point apt at an Iranian Ubuntu mirror and disable blocked foreign repos. Safe to re-run.
+
+- name: Determine Ubuntu codename (apt_codename overrides auto-detect)
+  ansible.builtin.set_fact:
+    openvpn_codename: "{{ apt_codename if (apt_codename | length > 0) else ansible_distribution_release }}"
+
+- name: Fail if codename could not be determined
+  ansible.builtin.fail:
+    msg: "Could not detect Ubuntu codename. Set apt_codename in group_vars."
+  when: openvpn_codename | length == 0
+
+- name: Ensure disabled-sources directory exists
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d.disabled-by-openvpn
+    state: directory
+    mode: "0755"
+
+# --- One-time backup of apt config, guarded by a marker file (like the script) ---
+- name: Check for apt-mirror-applied marker
+  ansible.builtin.stat:
+    path: /etc/apt/.openvpn-iran-mirror-applied
+  register: openvpn_apt_marker
+
+- name: Back up apt config (first run only)
+  when: not openvpn_apt_marker.stat.exists
+  block:
+    - name: Compute backup directory name
+      ansible.builtin.set_fact:
+        openvpn_apt_backup_dir: "/etc/apt/openvpn-setup-backup-{{ ansible_date_time.iso8601_basic_short | regex_replace('[^0-9]', '') }}"
+
+    - name: Create backup directory
+      ansible.builtin.file:
+        path: "{{ openvpn_apt_backup_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Back up sources.list
+      ansible.builtin.copy:
+        src: /etc/apt/sources.list
+        dest: "{{ openvpn_apt_backup_dir }}/sources.list"
+        remote_src: true
+        mode: preserve
+      failed_when: false
+
+    - name: Back up sources.list.d
+      ansible.builtin.copy:
+        src: /etc/apt/sources.list.d
+        dest: "{{ openvpn_apt_backup_dir }}/"
+        remote_src: true
+        mode: preserve
+      failed_when: false
+
+    - name: Create apt-mirror-applied marker
+      ansible.builtin.file:
+        path: /etc/apt/.openvpn-iran-mirror-applied
+        state: touch
+        mode: "0644"
+
+# --- Ubuntu 24.04+ deb822 handling ---
+- name: Check for deb822 ubuntu.sources
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/ubuntu.sources
+  register: openvpn_ubuntu_sources
+
+- name: Record whether the host uses deb822 ubuntu.sources
+  ansible.builtin.set_fact:
+    openvpn_deb822: "{{ openvpn_ubuntu_sources.stat.exists }}"
+
+- name: Write deb822 ubuntu.sources pointing at the Iranian mirror
+  ansible.builtin.template:
+    src: ubuntu.sources.j2
+    dest: /etc/apt/sources.list.d/ubuntu.sources
+    mode: "0644"
+  when: openvpn_deb822
+
+- name: Write sources.list (empty stub for deb822, full mirror list otherwise)
+  ansible.builtin.template:
+    src: sources.list.j2
+    dest: /etc/apt/sources.list
+    mode: "0644"
+
+# --- Disable third-party apt sources (docker, ansible PPA, launchpad, etc.) ---
+- name: Find third-party .list sources
+  ansible.builtin.find:
+    paths: /etc/apt/sources.list.d
+    patterns: "*.list"
+  register: openvpn_third_party_list
+
+- name: Find third-party .sources files (excluding ubuntu.sources)
+  ansible.builtin.find:
+    paths: /etc/apt/sources.list.d
+    patterns: "*.sources"
+    excludes: "ubuntu.sources"
+  register: openvpn_third_party_sources
+
+- name: Disable third-party apt sources (move to disabled dir, skip if already there)
+  ansible.builtin.command:
+    cmd: "mv {{ item.path }} /etc/apt/sources.list.d.disabled-by-openvpn/{{ item.path | basename }}"
+    creates: "/etc/apt/sources.list.d.disabled-by-openvpn/{{ item.path | basename }}"
+  loop: "{{ (openvpn_third_party_list.files + openvpn_third_party_sources.files) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+- name: Refresh package index from the Iranian mirror
+  ansible.builtin.apt:
+    update_cache: true
+  register: openvpn_apt_refresh
+  retries: 3
+  delay: 3
+  until: openvpn_apt_refresh is succeeded

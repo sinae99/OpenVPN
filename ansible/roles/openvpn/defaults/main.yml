@@ -1,0 +1,68 @@
+---
+# Defaults for the openvpn role.
+# 1:1 port of run/config.env — override production values in group_vars/openvpn_servers.yml.
+
+# --- Apt --- (config.env: APT_MIRROR / APT_CODENAME)
+apt_mirror: "https://archive.ubuntu.com/ubuntu"
+# Empty = auto-detect from ansible_distribution_release (equivalent to `lsb_release -cs`)
+apt_codename: ""
+
+# --- Server endpoint (what clients connect to) --- (SERVER_IP / OPENVPN_PORT / OPENVPN_PROTO)
+openvpn_server_ip: "YOUR_SERVER_IP_OR_DOMAIN"
+# Alias used by the client .ovpn "remote" line
+openvpn_server_remote: "{{ openvpn_server_ip }}"
+openvpn_port: "1194"
+openvpn_proto: "udp"
+
+# --- VPN network (must NOT overlap cloud private subnets!) --- (VPN_SUBNET / VPN_NETMASK / VPN_CIDR)
+vpn_subnet: "10.8.0.0"
+vpn_netmask: "255.255.255.0"
+vpn_cidr: "10.8.0.0/24"
+
+# --- Cloud private networks VPN clients should reach --- (CLOUD_NETWORKS / CLOUD_IFACES)
+cloud_networks:
+  - "10.20.10.0/24"
+  - "10.20.20.0/24"
+  - "10.30.0.0/16"
+cloud_ifaces:
+  - ens3
+  - ens7
+
+# true  = split tunnel (cloud + VPN only, no full internet redirect)   [SPLIT_TUNNEL=1]
+# false = full tunnel (redirect-gateway) + cloud routes                [SPLIT_TUNNEL=0]
+openvpn_split_tunnel: true
+
+# --- Internet-facing NIC (empty = auto-detect from default route) --- (WAN_IFACE)
+wan_iface: ""
+
+# --- Crypto / DNS --- (OPENVPN_CIPHER / OPENVPN_DNS)
+openvpn_cipher: "AES-256-GCM"
+openvpn_dns: "YOUR_DNS_IP"
+
+# --- PKI --- (CA_DIR / CA_CN / SERVER_CERT_NAME / FIRST_CLIENT_NAME)
+# Deploy user whose home holds the CA workspace (equivalent to SUDO_USER in the scripts).
+openvpn_deploy_user: "{{ ansible_user | default('ubuntu') }}"
+# Resolved from the deploy user's home dir in tasks/main.yml (like getent passwd <SUDO_USER>).
+openvpn_ca_dir: "{{ openvpn_deploy_home }}/openvpn-ca"
+ca_cn: "OpenVPN-CA"
+server_cert_name: "server"
+first_client_name: "client1"
+
+# Clients to issue certs + build .ovpn for (make-client / add-client).
+# Defaults to just the first client, matching setup.sh.
+openvpn_clients:
+  - "{{ first_client_name }}"
+
+# --- Paths --- (OPENVPN_SERVER_DIR / OPENVPN_LOG_DIR)
+openvpn_server_dir: "/etc/openvpn/server"
+openvpn_log_dir: "/var/log/openvpn"
+openvpn_server_name: "server"
+
+# Legacy VPN subnet from a bad deploy (used to clean NAT rules). (LEGACY_VPN_CIDR)
+legacy_vpn_cidr: "10.20.20.0/24"
+
+# Enable crl-verify in server.conf (flipped on by tasks/revoke.yml, like revoke-client.sh).
+openvpn_crl_verify: false
+
+# Uninstall: also delete the CA workspace + client .ovpn files (uninstall.sh --purge).
+openvpn_purge: false

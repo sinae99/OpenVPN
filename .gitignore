@@ -1,0 +1,10 @@
+# Never commit secrets or client profiles — they contain private keys.
+*.ovpn
+*.key
+*.crt
+*.pem
+*.p12
+pki/
+easy-rsa/
+clients/
+*.log
