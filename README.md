@@ -6,9 +6,8 @@ I built this to keep my OpenVPN setup simple, repeatable, and easy to rebuild.
 - builds a certificate-based OpenVPN server on Ubuntu 22.04
 - routes client traffic through the target server
 - supports split tunnel or full tunnel
-- lets me add and revoke client profiles later
 
-## what we need ?
+## pre-req
 - a Ubuntu 22.04 VPS
 - sudo access on the target server
 - a public IP or domain for the server
